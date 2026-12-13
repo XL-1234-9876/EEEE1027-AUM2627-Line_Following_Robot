@@ -1,0 +1,156 @@
+// Complementary Filter: 90% Gyro (Row 0), 10% Gyro (Row 1 Left), 50% Gyro (Row 1 Right)
+
+#include <LiquidCrystal.h>
+#include <Adafruit_MPU6050.h>
+#include <Adafruit_Sensor.h>
+#include <Wire.h>
+#include <math.h>
+
+Adafruit_MPU6050 mpu;
+
+int en = 9, rs = 8, d4 = 4, d5 = 5, d6 = 6, d7 = 7;
+LiquidCrystal lcd(rs, en, d4, d5, d6, d7);
+int V0 = 10; // backlight
+
+// Analog button setup (range 600 to 800 inclusive)
+const int btnPin = A0;
+bool holdDisplay = false;
+bool prevBtnPressed = false;
+unsigned long lastDebounceTime = 0;
+const unsigned long debounceDelay = 50;
+
+// Angle & calibration variables
+double angle90G = 0.0; // 90% Gyro, 10% Accel
+double angle10G = 0.0; // 10% Gyro, 90% Accel
+double angle50G = 0.0; // 50% Gyro, 50% Accel
+double gyroXOffset = 0.0;
+float accelAngleOffset = 0.0;
+
+unsigned long prevMicros = 0;
+unsigned long lastRead = 0;
+
+double sumY = 0, sumZ = 0;
+int samples = 0;
+float rampAngle = 0.0;
+
+void setup(void) {
+  lcd.begin(16, 2);
+  analogWrite(V0, 255);
+  Serial.begin(9600);
+
+  if (!mpu.begin()) {
+    lcd.print("MPU6050 Error");
+    while (1);
+  }
+
+  mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
+  mpu.setGyroRange(MPU6050_RANGE_250_DEG);
+  mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+  delay(100);
+
+  // Calibrate Gyro X drift and flat Accelerometer baseline (Y & Z)
+  lcd.print("Calibrating...");
+  double sumCalGyroX = 0;
+  double sumCalAccY = 0;
+  double sumCalAccZ = 0;
+  const int calSamples = 100;
+
+  for (int i = 0; i < calSamples; i++) {
+    sensors_event_t a, g, temp;
+    mpu.getEvent(&a, &g, &temp);
+    sumCalGyroX += g.gyro.x;
+    sumCalAccY += a.acceleration.y;
+    sumCalAccZ += a.acceleration.z;
+    delay(5);
+  }
+
+  gyroXOffset = sumCalGyroX / calSamples;
+  accelAngleOffset = atan2(sumCalAccY / calSamples, sumCalAccZ / calSamples) * 180.0 / PI;
+
+  lcd.clear();
+  prevMicros = micros();
+}
+
+void loop() {
+  // 1. Check Analog Button (600 to 800 inclusive) with debounce & edge detection
+  int btnVal = analogRead(btnPin);
+  bool isBtnPressed = (btnVal >= 600 && btnVal <= 800);
+
+  if (isBtnPressed != prevBtnPressed) {
+    lastDebounceTime = millis();
+  }
+
+  if ((millis() - lastDebounceTime) > debounceDelay) {
+    static bool stableState = false;
+    if (isBtnPressed != stableState) {
+      stableState = isBtnPressed;
+      if (stableState == true) {
+        holdDisplay = !holdDisplay;
+      }
+    }
+  }
+  prevBtnPressed = isBtnPressed;
+
+  // 2. Read MPU6050 and compute Gyro rate & dt
+  sensors_event_t a, g, temp;
+  mpu.getEvent(&a, &g, &temp);
+
+  unsigned long currentMicros = micros();
+  double dt = (currentMicros - prevMicros) / 1000000.0;
+  prevMicros = currentMicros;
+
+  double gyroXDegPerSec = -1.0 * (g.gyro.x - gyroXOffset) * 180.0 / PI;
+  if (fabs(gyroXDegPerSec) <= 0.5) {
+    gyroXDegPerSec = 0.0;
+  }
+
+  // 3. Calculate calibrated Accelerometer angle using Y and Z
+  sumY += a.acceleration.y;
+  sumZ += a.acceleration.z;
+  samples++;
+
+  if (samples >= 10) {
+    float rawAccelAngle = atan2(sumY / 10.0, sumZ / 10.0) * 180.0 / PI;
+    float calibratedAngle = rawAccelAngle - accelAngleOffset;
+
+    while (calibratedAngle > 180.0) calibratedAngle -= 360.0;
+    while (calibratedAngle < -180.0) calibratedAngle += 360.0;
+
+    rampAngle = -1.0 * calibratedAngle;
+
+    sumY = 0;
+    sumZ = 0;
+    samples = 0;
+  }
+
+  // 4. Complementary filters combining Gyro and Accelerometer
+  angle90G = 0.90 * (angle90G + gyroXDegPerSec * dt) + 0.10 * rampAngle;
+  angle10G = 0.10 * (angle10G + gyroXDegPerSec * dt) + 0.90 * rampAngle;
+  angle50G = 0.50 * (angle50G + gyroXDegPerSec * dt) + 0.50 * rampAngle;
+
+  // 5. Update LCD every 200ms unless frozen by button toggle
+  if (millis() - lastRead >= 200) {
+    lastRead = millis();
+    if (!holdDisplay) {
+      lcd.clear();
+      // Row 0: 90% Gyro / 10% Accel
+      lcd.print("90G:");
+      lcd.print(angle90G, 1);
+
+      // Row 1, Left side: 10% Gyro / 90% Accel
+      lcd.setCursor(0, 1);
+      lcd.print("10:");
+      lcd.print(angle10G, 1);
+
+      // Row 1, Right side (column 9): 50% Gyro / 50% Accel
+      lcd.setCursor(9, 1);
+      lcd.print("50:");
+      lcd.print(angle50G, 1);
+    } else {
+      lcd.setCursor(10, 0);
+      lcd.print("[HOLD]");
+    }
+  }
+
+  delay(10);
+}
