@@ -1,0 +1,35 @@
+int ECR = A4, ECL = A5    ;
+int priorStateECL, currentStateECL, priorStateECR, currentStateECR;
+long pulseECL = 0, pulseECR = 0;
+const double gap = 3.14159*6.6/40;
+unsigned long startTime; 
+bool finished = false;
+int stopReadCnt = 0;
+
+double distance = 0;
+
+void setup() {
+  pinMode(ECR,INPUT);
+  pinMode(ECL,INPUT);
+
+  priorStateECL = digitalRead(ECL);
+  priorStateECR = digitalRead(ECR);
+  startTime = millis();
+}
+
+void loop() {
+  //Encoder counting
+  currentStateECL = digitalRead(ECL);
+  if (currentStateECL != priorStateECL) {
+    pulseECL ++;
+  }
+  currentStateECR = digitalRead(ECR);
+  if (currentStateECR != priorStateECR) {
+    pulseECR ++;
+  }
+  priorStateECL = currentStateECL;
+  priorStateECR = currentStateECR;
+
+  double seconds = (endTime - startTime) / 1000.0;
+  distance = gap * (pulseECL + pulseECR)/2.0;
+}
