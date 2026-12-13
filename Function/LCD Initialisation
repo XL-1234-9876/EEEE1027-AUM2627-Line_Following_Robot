@@ -1,0 +1,10 @@
+#include <LiquidCrystal.h>
+
+int en = 9, rs = 8, d4 = 4, d5 = 5, d6 = 6, d7 = 7;
+LiquidCrystal lcd(rs, en, d4, d5, d6, d7);
+int V0 = 10; // backlight
+
+void setup() {
+  lcd.begin(16, 2);
+  analogWrite(V0, 255);
+}
