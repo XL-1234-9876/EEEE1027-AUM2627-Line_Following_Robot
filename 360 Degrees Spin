@@ -1,0 +1,117 @@
+#include <LiquidCrystal.h>
+#include <Adafruit_MPU6050.h>
+#include <Adafruit_Sensor.h>
+#include <Wire.h>
+#include <math.h>
+
+Adafruit_MPU6050 mpu;
+
+int en = 9, rs = 8, d4 = 4, d5 = 5, d6 = 6, d7 = 7;
+LiquidCrystal lcd(rs, en, d4, d5, d6, d7);
+int V0 = 10; // LCD contrast/backlight
+
+int enA = 11, enB = 3, in1 = 13, in2 = 12, in3 = 2, in4 = A1;
+
+float currentAngle = 0.0;
+float gyroOffset = 0.0;
+unsigned long prevTime = 0;
+unsigned long lastLcdTime = 0;
+bool finished = false;
+
+void setup(void) {
+  lcd.begin(16, 2);
+  analogWrite(V0, 255);
+
+  // 1. Configure motor pins as OUTPUT
+  pinMode(enA, OUTPUT);
+  pinMode(enB, OUTPUT);
+  pinMode(in1, OUTPUT);
+  pinMode(in2, OUTPUT);
+  pinMode(in3, OUTPUT);
+  pinMode(in4, OUTPUT);
+
+  if (!mpu.begin()) {
+    lcd.print("MPU6050 Error");
+    while (1);
+  }
+
+  mpu.setAccelerometerRange(MPU6050_RANGE_8_G);
+  mpu.setGyroRange(MPU6050_RANGE_250_DEG);
+  mpu.setFilterBandwidth(MPU6050_BAND_21_HZ);
+  delay(200);
+
+  // 2. Calibrate stationary gyro drift (keep robot still!)
+  lcd.print("Calibrating...");
+  float sum = 0;
+  int calSamples = 200;
+  for (int i = 0; i < calSamples; i++) {
+    sensors_event_t a, g, temp;
+    mpu.getEvent(&a, &g, &temp);
+    sum += g.gyro.z; // Use g.gyro.x if MPU6050 is mounted vertically
+    delay(5);
+  }
+  gyroOffset = sum / calSamples;
+
+  prevTime = micros();
+}
+
+void loop() {
+  if (!finished) {
+    // 3. Calculate exact elapsed time (dt) in seconds
+    unsigned long currentTime = micros();
+    float dt = (currentTime - prevTime) / 1000000.0;
+    prevTime = currentTime;
+
+    // 4. Read gyro, subtract drift offset, and integrate into degrees
+    sensors_event_t a, g, temp;
+    mpu.getEvent(&a, &g, &temp);
+
+    float angularVelocityRad = g.gyro.z - gyroOffset; // Change to g.gyro.x if mounted vertically
+    float angularVelocityDeg = angularVelocityRad * (180.0 / PI);
+
+    // Ignore tiny sensor noise when stationary
+    if (fabs(angularVelocityDeg) > 0.5) {
+      currentAngle += angularVelocityDeg * dt;
+    }
+
+    // 5. Check if 360 degrees has been reached
+    if (fabs(currentAngle) >= 360.0 - 10) { // -10 becuase error
+      stop();
+      finished = true;
+      lcd.clear();
+      lcd.print("Done! Angle:");
+      lcd.setCursor(0, 1);
+      lcd.print(currentAngle);
+    } else {
+      spinInPlace();
+    }
+
+    // Update LCD every 200ms without blocking integration
+    if (millis() - lastLcdTime >= 200) {
+      lastLcdTime = millis();
+      lcd.clear();
+      lcd.print("Turning...");
+      lcd.setCursor(0, 1);
+      lcd.print("Angle: ");
+      lcd.print(currentAngle);
+    }
+  }
+}
+
+void spinInPlace() {
+  analogWrite(enA, 0.7 * 255);
+  analogWrite(enB, 0.7 * 255);
+  digitalWrite(in1, HIGH);
+  digitalWrite(in2, LOW);
+  digitalWrite(in3, LOW);
+  digitalWrite(in4, HIGH);
+}
+
+void stop() {
+  analogWrite(enA, 0);
+  analogWrite(enB, 0);
+  digitalWrite(in1, LOW);
+  digitalWrite(in2, LOW);
+  digitalWrite(in3, LOW);
+  digitalWrite(in4, LOW);
+}
