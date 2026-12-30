@@ -1,0 +1,172 @@
+#include <LiquidCrystal.h>
+
+int en = 9, rs = 8, d4 = 4, d5 = 5, d6 = 6, d7 = 7;
+LiquidCrystal lcd(rs, en, d4, d5, d6, d7);
+int V0 = 10; // backlight
+int enA = 3, enB = 11, in1 = A3, in2 = A1, in3 = A2, in4 = 12;
+int REc = 2, LEc = 13;
+
+int PID = 1;
+
+int initPulseR;
+int initPulseL;
+int counterR = 0;
+int counterL = 0;
+
+const float targetL = 100;
+const float targetR = 100;
+float PWML;
+float PWMR;
+
+float error = 0.0;
+float lasterror = 0.0;
+float P;
+float D;
+const float Kp = 60;
+const float Kd = 10;
+/*
+PWML = targetL - ((Kp*P) + (Kd*D));
+PWMR = targetR + ((Kp*P) + (Kd*D));
+*/
+
+const unsigned int duration_s = 30;
+const unsigned long duration_ms = 1000 * duration_s;
+const unsigned int lcdInterval = 100;
+unsigned long lastRefresh = 0;
+
+void setup() {
+  pinMode(enA, OUTPUT);
+  pinMode(enB, OUTPUT);
+  pinMode(in1, OUTPUT);
+  pinMode(in2, OUTPUT);
+  pinMode(in3, OUTPUT);
+  pinMode(in4, OUTPUT);
+  lcd.begin(16, 2);
+  analogWrite(V0, 255);
+  pinMode(LEc, INPUT);
+  pinMode(REc, INPUT);
+  
+  initPulseR;
+  initPulseL;
+}
+
+void loop() {
+    /* 
+    PID Modes
+    0: Stop
+    1: PID
+    2: Normal (No PID)
+    */
+    /* Encoder Reading */
+    if (millis() < duration_ms) PID = 1;
+    else PID = 0;
+    if(PID == 1) {   //button mode change to pid mode
+        int pulseR = digitalRead(REc);
+        if(pulseR != initPulseR){
+            counterR++;
+        }
+        initPulseR = pulseR;
+
+        int pulseL = digitalRead(LEc);
+        if(pulseL != initPulseL){
+            counterL++;
+        }
+        initPulseL = pulseL;
+
+        error = counterL - counterR;
+
+        P = error;
+        D = error - lasterror;
+
+        lasterror = error;
+
+        PWML = targetL - ((Kp*P) + (Kd*D));
+        PWMR = targetR + ((Kp*P) + (Kd*D));
+
+        /*if(PWML > 255) PWML = 255;
+        else if (PWML < 0) PWML = 0;
+        if(PWMR > 255) PWMR = 255; 
+        else if (PWMR < 0) PWMR = 0;*/
+
+        if (millis() - lastRefresh > lcdInterval) {
+            lcd.clear();
+            lcd.print("Right: ");
+            lcd.print(PWMR);
+            lcd.setCursor(0,1);
+            lcd.print("Left: ");
+            lcd.print(PWML);
+            lastRefresh = millis();
+        }
+
+        turn(0, PWML, PWMR);
+    }
+    else if(PID == 0){  //button mode change to stop car
+        lcd.clear();
+        lcd.print("stop");
+        stop(0, 0);
+        while (1) delay(10000);
+    }
+    else{   //button mode change to normal mode
+        lcd.clear();
+        lcd.print("NO PID Control");
+        turn(0, 100, 100);
+    }
+}
+
+/*
+ *   Hex to Binary Cheat Sheet
+ *  ==========================================
+ *   A = 1010 -> both motors forward
+ *   9 = 1001 -> right forward, left backward
+ *   6 = 0110 -> left forward, right backward
+ *   5 = 0101 -> both motors backward
+ */
+
+/* accepts input as a user defined literal hex operator and converts to 4 bit binary, each bit for each of the 4 motor driver pins  */
+void send_to_driver(unsigned char bit, int PWML, int PWMR){
+    digitalWrite(in1, ((bit >> 3) & 0x1)); //right forward
+    digitalWrite(in2, ((bit >> 2) & 0x1)); //right backward
+    digitalWrite(in3, ((bit >> 1) & 0x1)); //left forward
+    digitalWrite(in4, ((bit >> 0) & 0x1)); //left backward
+
+    analogWrite(enA, PWMR); //right pwm
+    analogWrite(enB, PWML); //left pwm
+}
+
+/* forward for time t in milliseconds */
+void forward(int t, int PWM){
+    send_to_driver(0xA, PWM, PWM);
+    delay(t);
+}
+
+/* backward for time t in milliseconds */
+void backward(int t, int PWM){
+    send_to_driver(0x5, PWM, PWM);
+    delay(t);
+}
+
+/* stop for time t in milliseconds */
+void stop(int t, int PWM){
+    send_to_driver(0x0, PWM, PWM);
+    delay(t);
+}
+
+/* turns the vehicle for time t in milliseconds */
+void turn(int t, int PWML, int PWMR){
+    if(PWML < 0){   //left motor backward, right motor forward
+        send_to_driver(0x9, -PWML, PWMR);
+        delay(t);
+    }
+    else if(PWMR < 0){  //right motor backward, left motor forward
+        send_to_driver(0x6, PWML, -PWMR);
+        delay(t);
+    }
+    else if((PWML < 0) && (PWMR < 0)){  //both motor backward
+        send_to_driver(0x5, -PWML, -PWMR);
+        delay(t);
+    }
+    else{   //both motor forward
+        send_to_driver(0xA, PWML, PWMR);
+        delay(t);
+    }
+}
